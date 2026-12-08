@@ -5,8 +5,8 @@ const RESULT_LIMIT = 5
 
 module.exports = async function searchWebsite (args, extra) {
     const query = typeof args?.query === 'string' ? args.query.trim() : ''
-    if (!query || query.length > 500) {
-        return reply('Enter a search query between 1 and 500 characters.', true)
+    if (query.length < 3 || query.length > 500) {
+        return reply('Enter a search query between 3 and 500 characters.', true)
     }
 
     const variables = extra?.variables || {}
@@ -24,42 +24,48 @@ module.exports = async function searchWebsite (args, extra) {
     }
 
     try {
-        const options = { headers, redirect: 'error', signal: AbortSignal.timeout(8000) }
-        // Tune fields or ranking here. The source binding is supplied by onboarding.
-        const response = await fetch(`${baseUrl}/content-sources/search`, {
+        const options = { headers, redirect: 'error', signal: AbortSignal.timeout(30000) }
+        const response = await fetch(`${baseUrl}/content-sources/gensearch`, {
             ...options,
             method: 'POST',
             headers: { ...headers, 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 contentSource: { name: source, type: 'ACQUISITION' },
-                query: { type: 'fulltext', text: query },
-                queryOptions: {
-                    pagination: { limit: RESULT_LIMIT },
-                    resultFields: { includes: ['title', 'source', 'description'] }
-                }
+                query
             })
         })
         if (!response.ok) return reply('Website search is temporarily unavailable.', true)
-        const { results } = await response.json()
-        if (!Array.isArray(results)) return reply('Website search returned an invalid response.', true)
+        const data = await response.json()
+        const { result = '', hits = [] } = data ?? {}
+        if (typeof data?.query !== 'string' || typeof result !== 'string' || !Array.isArray(hits)) {
+            return reply('Website search returned an invalid response.', true)
+        }
 
-        if (results.length === 0) return await emptyResult(baseUrl, source, options)
+        const answer = result.trim()
+        if (!answer && hits.length === 0) return await emptyResult(baseUrl, source, options)
 
-        const pages = results.slice(0, RESULT_LIMIT).flatMap(hit => {
-            const data = hit?.data
-            const url = typeof data?.source === 'string' ? data.source : ''
-            if (!/^https?:\/\//i.test(url)) return []
+        const pages = hits.slice(0, RESULT_LIMIT).flatMap(hit => {
+            const metadata = hit?.metadata
+            const url = [metadata?.source, metadata?.url, hit?.id].find(isWebUrl)
+            if (!url) return []
             return [{
-                title: typeof data.title === 'string' ? data.title.slice(0, 200) : url,
+                title: typeof metadata?.title === 'string' ? metadata.title.slice(0, 200) : url,
                 url,
-                snippet: typeof data.description === 'string' ? data.description.slice(0, 500) : ''
+                snippet: typeof metadata?.description === 'string' ? metadata.description.slice(0, 500) : ''
             }]
         })
-        if (!pages.length) return reply('Website search returned no usable page links.', true)
-        return { ...reply(JSON.stringify(pages)), structuredContent: { pages } }
+        if (!answer && !pages.length) return reply('Website search could not generate an answer.')
+        const text = [answer, ...pages.map(({ title, url }) => `${title}: ${url}`)].filter(Boolean).join('\n\n')
+        return { ...reply(text), structuredContent: { answer, pages } }
     } catch {
         return reply('Website search is temporarily unavailable.', true)
     }
+}
+
+function isWebUrl (value) {
+    if (typeof value !== 'string' || !/^https?:\/\//i.test(value)) return false
+    const url = URL.parse(value)
+    return Boolean(url?.hostname && !url.username && !url.password)
 }
 
 async function emptyResult (baseUrl, source, options) {
@@ -72,7 +78,7 @@ async function emptyResult (baseUrl, source, options) {
         return reply('This website is still being indexed. Try again shortly.')
     }
     if (state === 'COMPLETED' || state === 'COMPLETED_WITH_ERRORS') {
-        return { ...reply('No matching pages found.'), structuredContent: { pages: [] } }
+        return { ...reply('No matching pages found.'), structuredContent: { answer: '', pages: [] } }
     }
     return reply('Website indexing did not complete successfully.', true)
 }

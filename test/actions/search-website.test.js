@@ -10,10 +10,12 @@ const variables = {
 
 afterEach(() => jest.restoreAllMocks())
 
-test('queries the bound website and returns pages without a widget', async () => {
-    const fetch = jest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ results: [
-        { data: { title: 'Coffee', source: 'https://example.com/coffee', description: 'Our coffee.' } },
-        { data: { source: 'javascript:example()' } }
+test('uses generative search on the bound website and returns the answer with usable source links', async () => {
+    const answer = 'The website describes its coffee varieties.'
+    const fetch = jest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ query: 'coffee', result: answer, hits: [
+        { id: 'doc_1', metadata: { title: 'Coffee', source: 'https://example.com/coffee', description: 'Our coffee.' } },
+        { id: 'doc_2' },
+        { id: 'javascript:example()' }
     ] }))
 
     const result = await searchWebsite({ query: ' coffee ', contentSource: 'ignored' }, {
@@ -22,26 +24,44 @@ test('queries the bound website and returns pages without a widget', async () =>
 
     expect(fetch).toHaveBeenCalledTimes(1)
     const [url, options] = fetch.mock.calls[0]
-    expect(url).toBe(`${baseUrl}/content-sources/search`)
+    expect(url).toBe(`${baseUrl}/content-sources/gensearch`)
     expect(options.headers['X-Api-Key']).toBe('llm-apps-web')
     expect(options.headers.Authorization).toBeUndefined()
     expect(options.headers['X-Content-AI-Consumer']).toBe('test-consumer')
     expect(options.redirect).toBe('error')
     expect(JSON.parse(options.body)).toEqual({
         contentSource: { name: 'website', type: 'ACQUISITION' },
-        query: { type: 'fulltext', text: 'coffee' },
-        queryOptions: { pagination: { limit: 5 }, resultFields: { includes: ['title', 'source', 'description'] } }
+        query: 'coffee'
     })
     const pages = [{ title: 'Coffee', url: 'https://example.com/coffee', snippet: 'Our coffee.' }]
-    expect(result.structuredContent).toEqual({ pages })
-    expect(JSON.parse(result.content[0].text)).toEqual(pages)
+    expect(result.structuredContent).toEqual({ answer, pages })
+    expect(result.content[0].text).toBe(`${answer}\n\nCoffee: https://example.com/coffee`)
+})
+
+test('keeps the generated answer when hits only have opaque document IDs', async () => {
+    const fetch = jest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+        query: 'coffee', result: 'An answer about coffee.', hits: [{ id: 'doc_1' }]
+    }))
+
+    const result = await searchWebsite({ query: 'coffee' }, { variables })
+    expect(result.isError).toBe(false)
+    expect(result.structuredContent).toEqual({ answer: 'An answer about coffee.', pages: [] })
+    expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+test('does not interpret a malformed generative response as an empty search', async () => {
+    const fetch = jest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ results: [] }))
+
+    const result = await searchWebsite({ query: 'coffee' }, { variables })
+    expect(result.isError).toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(1)
 })
 
 test('distinguishes a crawl in progress from a completed index with no matches', async () => {
     let state = 'PROCESSING'
     const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async url => url.endsWith('/runs/latest')
         ? Response.json({ state })
-        : Response.json({ results: [] }))
+        : Response.json({ query: 'coffee', result: '', hits: [] }))
 
     const pending = await searchWebsite({ query: 'coffee' }, { variables })
     expect(pending.content[0].text).toMatch(/still being indexed/)
@@ -51,12 +71,13 @@ test('distinguishes a crawl in progress from a completed index with no matches',
     state = 'COMPLETED'
     const empty = await searchWebsite({ query: 'coffee' }, { variables })
     expect(empty.content[0].text).toBe('No matching pages found.')
-    expect(empty.structuredContent).toEqual({ pages: [] })
+    expect(empty.structuredContent).toEqual({ answer: '', pages: [] })
 })
 
 test('rejects invalid input and configuration without making a network request', async () => {
     const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => {})
     expect((await searchWebsite({ query: ' ' }, { variables })).isError).toBe(true)
+    expect((await searchWebsite({ query: 'AI' }, { variables })).isError).toBe(true)
     const unsafe = { ...variables, CONTENT_AI_BASE_URL: `${baseUrl}.example.com` }
     expect((await searchWebsite({ query: 'coffee' }, { variables: unsafe })).isError).toBe(true)
     const missing = { ...variables, CONTENT_AI_API_KEY: undefined }
@@ -66,7 +87,7 @@ test('rejects invalid input and configuration without making a network request',
 
 test('converts an upstream failure during the crawl check into an MCP error', async () => {
     jest.spyOn(globalThis, 'fetch')
-        .mockResolvedValueOnce(Response.json({ results: [] }))
+        .mockResolvedValueOnce(Response.json({ query: 'coffee', hits: [] }))
         .mockRejectedValueOnce(new Error('network failure'))
 
     const result = await searchWebsite({ query: 'coffee' }, { variables })
