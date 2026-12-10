@@ -21,6 +21,10 @@ module.exports = {
         filename: 'index.js',
         libraryTarget: 'commonjs2'
     },
+    // Adobe State's dependencies require node-fetch's callable CommonJS export.
+    resolve: {
+        mainFields: ['main', 'module']
+    },
     module: {
         rules: [
             {
