@@ -32,6 +32,24 @@ Point Claude Desktop, Cursor, or MCP Inspector at that URL. See [Connecting a ho
 
 To deploy to Adobe I/O Runtime instead, see [Running on Adobe I/O Runtime](#running-on-adobe-io-runtime).
 
+### Generated cart storage
+
+The boilerplate declares `@adobe/aio-lib-state` directly at `^5.4.0` and configures
+webpack to prefer CommonJS package entry points (`main` before `module`). Generated
+cart handlers use this dependency through `actions/_lib/cart-store.js`; do not
+rely on a transitive State version supplied by another Adobe package.
+
+Deployment installs the app's committed dependencies before building. Only handlers
+that use State initialize it. The dependency alone does not provision State access
+or Runtime credentials; the generated helper uses memory only for local/offline
+execution and reports Runtime storage failures explicitly.
+
+Existing apps do not inherit template updates. If adding a cart to an older or
+customized app, review its dependencies and build configuration. For the standard
+webpack setup, run `npm install '@adobe/aio-lib-state@^5.4.0'`, apply the
+`resolve.mainFields` setting from `webpack.config.js`, and commit both package files
+and the build configuration. Custom build setups may need an equivalent change.
+
 ## Workflow
 
 ```
