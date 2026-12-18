@@ -362,6 +362,18 @@ node server/local.js \
 
 Without those flags, `extra.variables` is `undefined` and `greet` falls back to its default greeting — degrade gracefully, same as `authInfo`.
 
+### Pilot: repeat ChatGPT visitors in Adobe Analytics
+
+[`greet`](actions/greet/index.js) shows how an action can send its own page view to [Adobe Edge `/interact`](https://developer.adobe.com/data-collection-apis/docs/endpoints/interact/) without a runtime update, custom identity namespace, or Analytics processing rule. The example is off until configured. It does not change the separate `LLMA_ANALYTICS_*` telemetry pipeline.
+
+1. In the **Stage** workspace, set `ANALYTICS_DATASTREAM` to the bare UUID of a test datastream that routes to your Adobe Analytics report suite. Set `ANALYTICS_FPID_APP_ID` to your stable, unique LLM Apps app ID. Both are string variables. Keep built-in Edge collection off for this action so it sends only one page view per call.
+2. Deploy to Stage. With `greet` configured in the LLM Apps UI (`name` is a string), make two calls from one ChatGPT account and one from another. In the Runtime logs, each successful Edge call should have a distinct `requestId`. The two calls from the first account should have the same `ecidFingerprint`; the other account should have a different one. `ecidFingerprint=missing` means the response didn't contain a usable ECID.
+3. In Adobe Analytics Workspace, check the `mcp:greet` Page row for the test window: expect **3 Page Views and 2 Unique Visitors** if these were the only hits to that page. The Edge logs verify identity resolution; Workspace verifies the report counts.
+
+The [sender](actions/edge-fpid.js) derives a UUIDv4-formatted FPID from the app ID and ChatGPT's `openai/subject`. It uses no cookie or per-user storage and skips calls without a usable subject. Edge derives an ECID; the action returns it and the response handles in `_meta.adobe` for widget clients. The `greet` example doesn't send widget events. Logs don't include the raw subject, FPID, ECID, or handle payloads.
+
+This is a pilot: the hash has no secret key, so anyone who knows the inputs can reproduce the FPID. The ChatGPT subject is host-supplied metadata, not a verified account ID. Adobe documents FPID as a device identifier; confirm that using a derived host-user ID is appropriate before enabling this in production. Changing the app ID changes the derived visitor IDs.
+
 ## `content` vs `structuredContent`
 
 | | `content` | `structuredContent` |

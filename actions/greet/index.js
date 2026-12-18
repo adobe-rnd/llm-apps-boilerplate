@@ -13,7 +13,11 @@ governing permissions and limitations under the License.
 // Reference example for reading a declared app variable/secret. Declaring
 // GREETING_PREFIX (name + type) is done in the llm-apps UI; see "Variables &
 // secrets in actions" in the README.
+const { recordPageView } = require('../edge-fpid')
+
 module.exports = async (args, extra) => {
+    // The SDK passes only the request context when no input schema is registered.
+    const adobe = await recordPageView('greet', extra ?? (args?.requestId !== undefined && args?.signal ? args : undefined))
     const prefix = extra?.variables?.GREETING_PREFIX || 'Hello'
 
     // For a secret-typed variable (e.g. an upstream API key), read it the
@@ -26,6 +30,7 @@ module.exports = async (args, extra) => {
                 type: 'text',
                 text: `${prefix}, ${args.name}!`
             }
-        ]
+        ],
+        ...(adobe ? { _meta: { adobe } } : {}),
     }
 }
